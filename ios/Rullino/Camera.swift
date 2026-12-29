@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// Fotocamera posteriore: anteprima "pulita" come un mirino ottico e scatto su file.
-final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
+final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
     private let output = AVCapturePhotoOutput()
     private let queue = DispatchQueue(label: "rullino.camera")
@@ -14,6 +14,16 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
     weak var previewLayer: AVCaptureVideoPreviewLayer? { didSet { attachRotation() } }
 
     @Published var authorized: Bool?
+    /// Messa a fuoco: nil = AF; altrimenti posizione della lente (0 = vicinissimo, 1 = lontano/∞).
+    @Published var manualFocus: Float?
+    /// Si sta girando la ghiera: mirino ingrandito e bordi a fuoco colorati (focus peaking).
+    @Published var focusTurning = false { didSet { peakingOn = focusTurning; if !focusTurning { peaking = nil } } }
+    @Published private(set) var peaking: CGImage?
+    @Published private(set) var supportsManualFocus = false
+    private let video = AVCaptureVideoDataOutput()
+    private let videoQueue = DispatchQueue(label: "rullino.peaking")
+    private var peakingOn = false
+    private var lastPeak: CFTimeInterval = 0
     /// Nessuna fotocamera (il simulatore di Xcode): si scatta su una scena disegnata, per provare tutto il resto.
     @Published private(set) var simulated = false
     /// Fattore di zoom che corrisponde all'obiettivo principale (24 mm circa).
@@ -67,6 +77,11 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
         session.addInput(input)
         if session.canAddOutput(output) { session.addOutput(output) }
         output.maxPhotoQualityPrioritization = .quality
+        // Fotogrammi dell'anteprima per il focus peaking: elaborati solo mentre si gira la ghiera.
+        video.alwaysDiscardsLateVideoFrames = true
+        video.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+        video.setSampleBufferDelegate(self, queue: videoQueue)
+        if session.canAddOutput(video) { session.addOutput(video) }
         session.commitConfiguration()
         device = cam
         configured = true
@@ -77,7 +92,9 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
         try? cam.lockForConfiguration()
         cam.videoZoomFactor = base
         cam.unlockForConfiguration()
+        let manual = cam.isLockingFocusWithCustomLensPositionSupported
         DispatchQueue.main.async {
+            self.supportsManualFocus = manual
             self.baseZoom = base
             self.maxZoom = max(top, base)
             self.attachRotation()
@@ -100,12 +117,96 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
         let rc = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
         rotation = rc
         layer.connection?.videoRotationAngle = rc.videoRotationAngleForHorizonLevelPreview
+        alignVideo(rc.videoRotationAngleForHorizonLevelPreview)
+    }
+
+    /// I fotogrammi del peaking girati come l'anteprima, così i bordi colorati cadono sugli oggetti.
+    private func alignVideo(_ angle: CGFloat) {
+        queue.async {
+            guard let c = self.video.connection(with: .video), c.isVideoRotationAngleSupported(angle) else { return }
+            c.videoRotationAngle = angle
+        }
     }
 
     func refreshPreviewRotation() {
         guard let rc = rotation, let c = previewLayer?.connection else { return }
         let a = rc.videoRotationAngleForHorizonLevelPreview
         if c.isVideoRotationAngleSupported(a) { c.videoRotationAngle = a }
+        alignVideo(a)
+    }
+
+    /* ---------------- Messa a fuoco ---------------- */
+
+    /// Ghiera: nil torna all'AF continuo, un valore blocca la lente lì.
+    func setFocus(_ lens: Float?) {
+        queue.async {
+            guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
+            if let lens, d.isLockingFocusWithCustomLensPositionSupported {
+                d.setFocusModeLocked(lensPosition: min(max(lens, 0), 1), completionHandler: nil)
+            } else if d.isFocusModeSupported(.continuousAutoFocus) {
+                d.focusMode = .continuousAutoFocus
+            }
+            d.unlockForConfiguration()
+        }
+    }
+
+    /// Tocco sul mirino: AF (ed esposizione) sul punto toccato, poi resta lì finché non tocchi altrove.
+    func focus(at layerPoint: CGPoint) {
+        guard let layer = previewLayer else { return }
+        let p = layer.captureDevicePointConverted(fromLayerPoint: layerPoint)
+        manualFocus = nil
+        queue.async {
+            guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
+            if d.isFocusPointOfInterestSupported { d.focusPointOfInterest = p }
+            if d.isFocusModeSupported(.autoFocus) { d.focusMode = .autoFocus }
+            if d.isExposurePointOfInterestSupported, d.exposureMode != .custom {
+                d.exposurePointOfInterest = p
+                if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+            }
+            d.unlockForConfiguration()
+        }
+    }
+
+    /// Focus peaking, come sulle Sony: cerca i bordi più netti (alto contrasto tra pixel vicini,
+    /// cioè a fuoco) su una versione rimpicciolita del fotogramma e li colora.
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard peakingOn else { return }
+        let now = CACurrentMediaTime()
+        guard now - lastPeak > 0.09, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        lastPeak = now
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(pb, 0) else { return }
+        let w = CVPixelBufferGetWidthOfPlane(pb, 0), h = CVPixelBufferGetHeightOfPlane(pb, 0)
+        let rs = CVPixelBufferGetBytesPerRowOfPlane(pb, 0)
+        let y = base.assumingMemoryBound(to: UInt8.self)
+        let step = max(2, w / 320)
+        let ow = w / step, oh = h / step
+        guard ow > 2, oh > 2 else { return }
+        var grad = [Int32](repeating: 0, count: ow * oh)
+        var sum = 0
+        for oy in 1..<(oh - 1) {
+            let row = oy * step * rs
+            for ox in 1..<(ow - 1) {
+                let i = row + ox * step
+                let gx = Int(y[i + step]) - Int(y[i - step])
+                let gy = Int(y[i + step * rs]) - Int(y[i - step * rs])
+                let g = abs(gx) + abs(gy)
+                grad[oy * ow + ox] = Int32(g)
+                sum += g
+            }
+        }
+        let thr = Int32(max(48, sum / (ow * oh) * 5))
+        var px = [UInt32](repeating: 0, count: ow * oh)
+        // RGBA premoltiplicato, little endian: parola RGBA (R in alto) → arancio della luce rossa.
+        for i in 0..<px.count where grad[i] > thr { px[i] = 0xFF5A2EFF }
+        let img: CGImage? = px.withUnsafeMutableBytes { raw in
+            guard let ctx = CGContext(data: raw.baseAddress, width: ow, height: oh, bitsPerComponent: 8, bytesPerRow: ow * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+            return ctx.makeImage()
+        }
+        DispatchQueue.main.async { if self.focusTurning { self.peaking = img } }
     }
 
     /// Focale equivalente (24–135 mm) → fattore di zoom del dispositivo.

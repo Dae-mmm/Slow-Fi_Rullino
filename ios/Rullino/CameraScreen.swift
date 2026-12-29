@@ -14,6 +14,8 @@ struct CameraScreen: View {
     @State private var optimisticKey = ""
     @State private var showPicker = false
     @State private var focal: CGFloat = 24
+    @State private var ringHeld = false
+    @State private var tapMark: CGPoint?
     @State private var windProgress: CGFloat = 0
 
     private var r: Roll? { store.activeRoll }
@@ -53,6 +55,12 @@ struct CameraScreen: View {
         .onDisappear { camera.stop() }
         .onChange(of: r?.id) { _, _ in releaseOn = false }
         .onChange(of: focal) { _, f in camera.setFocal(f) }
+        .onChange(of: camera.manualFocus) { _, v in camera.setFocus(v) }
+        .onChange(of: ringHeld) { _, held in
+            // Lasciata la ghiera, il mirino resta ingrandito ancora un attimo per controllare il fuoco.
+            if held { camera.focusTurning = true }
+            else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { if !ringHeld { camera.focusTurning = false } } }
+        }
         .sheet(isPresented: $showPicker) { RollPicker(goShop: { showPicker = false; goShop() }) }
     }
 
@@ -194,6 +202,12 @@ struct CameraScreen: View {
                 ZoomRing(focal: $focal, maxFocal: camera.maxFocal, enabled: camera.authorized == true)
                     .frame(maxWidth: 350)
                 EngravedNote(text: "FOCAL LENGTH · MM")
+                // Messa a fuoco: solo se l'obiettivo del telefono si può regolare a mano.
+                if camera.supportsManualFocus {
+                    FocusRing(lens: $camera.manualFocus, turning: $ringHeld, enabled: camera.authorized == true)
+                        .frame(maxWidth: 350)
+                    EngravedNote(text: "FOCUS")
+                }
             }
         }
     }
@@ -213,7 +227,25 @@ struct CameraScreen: View {
                 Image(uiImage: SimulatedScene.image(seed: 7)).resizable().scaledToFill().clipped()
                     .overlay(alignment: .bottom) { ViewfinderBadge(text: L("cam_simulated"), round: true).padding(.bottom, 90) }
             } else {
-                CameraPreview(camera: camera)
+                // Tocca un punto per mettere a fuoco lì; girando la ghiera il centro si ingrandisce e i bordi a fuoco si colorano.
+                GeometryReader { g in
+                    ZStack {
+                        CameraPreview(camera: camera)
+                        if let p = camera.peaking {
+                            Image(decorative: p, scale: 1).resizable().scaledToFill()
+                                .frame(width: g.size.width, height: g.size.height).clipped().allowsHitTesting(false)
+                        }
+                    }
+                    .scaleEffect(camera.focusTurning ? 2.5 : 1)
+                    .animation(.easeOut(duration: 0.25), value: camera.focusTurning)
+                    .contentShape(Rectangle())
+                    .gesture(SpatialTapGesture().onEnded { v in
+                        guard !camera.focusTurning else { return }
+                        camera.focus(at: v.location)
+                        tapMark = v.location
+                    })
+                    if let m = tapMark { FocusMark(at: m).id(m.x * 10_000 + m.y) }
+                }
             }
             VStack {
                 HStack {
@@ -221,7 +253,11 @@ struct CameraScreen: View {
                         ViewfinderBadge(text: L("double_exposure_badge", r.cursor), color: Color(hex: 0xFFC0AA))
                     }
                     Spacer()
-                    ViewfinderBadge(text: shutterLabel(shutterSpeeds[min(max(store.data.shutterIndex, 0), shutterSpeeds.count - 1)]) + " · \(Int(focal.rounded())) MM")
+                    if camera.focusTurning {
+                        ViewfinderBadge(text: "FOCUS · " + (camera.manualFocus.map { $0 >= 0.999 ? "∞" : "\(Int((1 - $0) * 100))%" } ?? "AF"))
+                    } else {
+                        ViewfinderBadge(text: shutterLabel(shutterSpeeds[min(max(store.data.shutterIndex, 0), shutterSpeeds.count - 1)]) + " · \(Int(focal.rounded())) MM")
+                    }
                 }
                 if !r.isAtEnd && !r.wound { badge(L("wind_first")) }
                 Spacer()
@@ -342,6 +378,29 @@ struct ViewfinderGlass: View {
             let br = CGPoint(x: size.width * 0.72, y: size.height * 0.72)
             p.move(to: CGPoint(x: br.x - l, y: br.y)); p.addLine(to: br); p.addLine(to: CGPoint(x: br.x, y: br.y - l))
             ctx.stroke(p, with: .color(c), lineWidth: 1)
+        }
+    }
+}
+
+/// Il quadratino del punto di fuoco toccato: compare, si stringe e svanisce.
+private struct FocusMark: View {
+    let at: CGPoint
+    @State private var shrink = false
+    @State private var gone = false
+    var body: some View {
+        let s: CGFloat = shrink ? 68 : 88
+        Path { p in
+            let l = s * 0.22, x0 = at.x - s / 2, y0 = at.y - s / 2, x1 = at.x + s / 2, y1 = at.y + s / 2
+            for (x, y, dx, dy) in [(x0, y0, 1.0, 1.0), (x1, y0, -1.0, 1.0), (x0, y1, 1.0, -1.0), (x1, y1, -1.0, -1.0)] {
+                p.move(to: CGPoint(x: x + l * dx, y: y)); p.addLine(to: CGPoint(x: x, y: y)); p.addLine(to: CGPoint(x: x, y: y + l * dy))
+            }
+        }
+        .stroke(Palette.safelight, lineWidth: 2)
+        .opacity(gone ? 0 : 1)
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.3)) { shrink = true }
+            withAnimation(.easeIn(duration: 0.4).delay(1.0)) { gone = true }
         }
     }
 }

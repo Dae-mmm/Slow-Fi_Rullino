@@ -153,6 +153,60 @@ struct ZoomRing: View {
     }
 }
 
+/// Ghiera di messa a fuoco: a sinistra "AF" (fa tutto la fotocamera), poi ∞ e via via più vicino.
+/// `lens` è la posizione della lente (1 = lontano, 0 = vicinissimo), nil = AF.
+/// `turning` dice quando la si gira: il mirino ingrandisce e colora i bordi a fuoco.
+struct FocusRing: View {
+    @Binding var lens: Float?
+    @Binding var turning: Bool
+    let enabled: Bool
+    @State private var pos: CGFloat = 0
+    @State private var start: CGFloat?
+    private let afArc: CGFloat = 0, infArc: CGFloat = 56, span: CGFloat = 300
+
+    private func value(_ arc: CGFloat) -> Float? {
+        if arc < infArc / 2 { return nil }
+        if arc <= infArc { return 1 }
+        return Float(1 - min((arc - infArc) / span, 1))
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            var marks = [DialMark(arc: afArc, text: "AF"), DialMark(arc: infArc, text: "∞")]
+            for i in 1...5 { marks.append(DialMark(arc: infArc + span * CGFloat(i) / 6, text: "", dot: true)) }
+            marks.append(DialMark(arc: infArc + span, text: "MACRO"))
+            drawCylinderDial(ctx, size, scroll: pos, marks: marks)
+        }
+        .frame(height: 30)
+        .opacity(enabled ? 1 : 0.5)
+        .onChange(of: lens) { _, v in if v == nil, pos > infArc / 2 { withAnimation(.spring(response: 0.3)) { pos = afArc } } }
+        .gesture(
+            DragGesture(minimumDistance: 2)
+                .onChanged { v in
+                    guard enabled else { return }
+                    if start == nil { start = pos; turning = true }
+                    let before = pos
+                    let after = min(max((start ?? pos) - v.translation.width, afArc), infArc + span)
+                    pos = after
+                    lens = value(after)
+                    let stops = [infArc] + (1...6).map { infArc + span * CGFloat($0) / 6 }
+                    if stops.contains(where: { (before < $0 && after >= $0) || (before > $0 && after <= $0) }) { Haptics.tick() }
+                }
+                .onEnded { _ in
+                    start = nil
+                    turning = false
+                    // Sotto metà strada verso ∞ scatta su AF, come un fermo meccanico.
+                    if pos < infArc {
+                        let target = pos < infArc / 2 ? afArc : infArc
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { pos = target }
+                        lens = value(target)
+                        Haptics.tick()
+                    }
+                }
+        )
+    }
+}
+
 /* ---------------- Esposimetro ---------------- */
 
 /// Lettura dell'esposimetro: errore in stop (positivo = sovraesposto) e tempi di riferimento.
