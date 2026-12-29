@@ -22,6 +22,9 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -114,6 +117,12 @@ fun CameraScreen(vm: AppViewModel, onGoShop: () -> Unit, onOpenRolls: () -> Unit
     var windProgress by remember { mutableFloatStateOf(0f) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var focal by remember { mutableFloatStateOf(24f) }
+    val focus = remember { FocusControl() }
+    // Lasciata la ghiera, il mirino resta ingrandito ancora un attimo per controllare il fuoco.
+    var ringHeld by remember { mutableStateOf(false) }
+    LaunchedEffect(ringHeld) {
+        if (ringHeld) focus.turning = true else { kotlinx.coroutines.delay(700); focus.turning = false }
+    }
     val shutterIndex by vm.settings.shutterIndex.collectAsState()
     val shutterCd = stringResource(R.string.shutter_speed)
     var showFocal by remember { mutableStateOf(false) }
@@ -334,6 +343,7 @@ fun CameraScreen(vm: AppViewModel, onGoShop: () -> Unit, onOpenRolls: () -> Unit
                         onReady = { cap, cam -> capture = cap; camera = cam },
                         onMeter = { ev100 = it },
                         doubleExposure = doubleOnNext > 0,
+                        focus = focus,
                     )
                     if (meter != null && r != null && !r.isAtEnd) {
                         ExposureMeter(
@@ -342,7 +352,9 @@ fun CameraScreen(vm: AppViewModel, onGoShop: () -> Unit, onOpenRolls: () -> Unit
                                 .clip(RoundedCornerShape(3.dp)).background(Color(0xB30A0908)).padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
-                    if (showFocal && camera != null) {
+                    if (focus.turning) {
+                        ViewfinderBadge("FOCUS · " + focusLabel(focus.manual), Modifier.align(Alignment.TopEnd).padding(8.dp))
+                    } else if (showFocal && camera != null) {
                         ViewfinderBadge(
                             shutterLabel(SHUTTER_SPEEDS.getOrNull(shutterIndex)) + " · ${focal.roundToInt()} MM",
                             Modifier.align(Alignment.TopEnd).padding(8.dp),
@@ -374,6 +386,17 @@ fun CameraScreen(vm: AppViewModel, onGoShop: () -> Unit, onOpenRolls: () -> Unit
                     modifier = Modifier.widthIn(max = 350.dp).fillMaxWidth(0.9f),
                 )
                 EngravedNote("FOCAL LENGTH · MM", modifier = Modifier.padding(top = 3.dp))
+                // Messa a fuoco: solo se l'obiettivo del telefono si può regolare a mano.
+                if (camera != null && focus.minDiopters > 0f) {
+                    FocusRing(
+                        diopters = focus.manual,
+                        minDiopters = focus.minDiopters,
+                        onChange = { focus.manual = it },
+                        onTurning = { ringHeld = it },
+                        modifier = Modifier.padding(top = 2.dp).widthIn(max = 350.dp).fillMaxWidth(0.9f),
+                    )
+                    EngravedNote("FOCUS · M", modifier = Modifier.padding(top = 3.dp))
+                }
             }
             // Leva di carica e pulsante di scatto visti dall'alto, sotto il pollice destro.
             Column(
@@ -435,6 +458,7 @@ private fun BoxScope.ViewfinderContent(
     onReady: (ImageCapture, Camera) -> Unit,
     onMeter: (Double) -> Unit,
     doubleExposure: Boolean,
+    focus: FocusControl,
 ) {
     when {
         !hasPermission -> CenterNote(stringResource(R.string.cam_need_permission)) {
@@ -453,7 +477,7 @@ private fun BoxScope.ViewfinderContent(
             }
         }
         else -> {
-            Viewfinder(onReady = onReady, onMeter = onMeter)
+            Viewfinder(onReady = onReady, onMeter = onMeter, focus = focus)
             if (doubleExposure) {
                 ViewfinderBadge(
                     stringResource(R.string.double_exposure_badge, r.cursor),
@@ -568,7 +592,7 @@ private fun BackWindow(emulsion: EmulsionEntity?, roll: RollEntity?) {
 /** Mirino CameraX: anteprima "pulita" (come un mirino ottico) e ImageCapture pronta allo scatto. */
 @Composable
 @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
-private fun Viewfinder(onReady: (ImageCapture, Camera) -> Unit, onMeter: (Double) -> Unit) {
+private fun Viewfinder(onReady: (ImageCapture, Camera) -> Unit, onMeter: (Double) -> Unit, focus: FocusControl) {
     val meterCallback = androidx.compose.runtime.rememberUpdatedState(onMeter)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -578,6 +602,28 @@ private fun Viewfinder(onReady: (ImageCapture, Camera) -> Unit, onMeter: (Double
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
+    // Anteprima e analisi con lo stesso formato 4:3: i bordi colorati cadono esattamente sugli oggetti.
+    val ratio43 = remember {
+        androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+            .setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .build()
+    }
+    val analysis = remember {
+        androidx.camera.core.ImageAnalysis.Builder()
+            .setResolutionSelector(
+                androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(
+                        androidx.camera.core.resolutionselector.ResolutionStrategy(
+                            android.util.Size(640, 480),
+                            androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                        )
+                    ).build()
+            )
+            .setBackpressureStrategy(androidx.camera.core.ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+    }
+    var cam by remember { mutableStateOf<Camera?>(null) }
     val imageCapture = remember {
         ImageCapture.Builder()
             // Latenza minima: otturatore pronto come su una macchina vera.
@@ -609,7 +655,7 @@ private fun Viewfinder(onReady: (ImageCapture, Camera) -> Unit, onMeter: (Double
             val p = future.get()
             provider = p
             // L'anteprima fa da esposimetro: tempo, diaframma e ISO dei fotogrammi, letti qualche volta al secondo.
-            val builder = Preview.Builder()
+            val builder = Preview.Builder().setResolutionSelector(ratio43)
             var lastRead = 0L
             androidx.camera.camera2.interop.Camera2Interop.Extender(builder).setSessionCaptureCallback(
                 object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
@@ -632,12 +678,94 @@ private fun Viewfinder(onReady: (ImageCapture, Camera) -> Unit, onMeter: (Double
                 }
             )
             val preview = builder.build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+            val main = ContextCompat.getMainExecutor(context)
+            analysis.setAnalyzer(java.util.concurrent.Executors.newSingleThreadExecutor(), PeakingAnalyzer(focus) { main.execute(it) })
             p.unbindAll()
-            val cam = p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
-            onReady(imageCapture, cam)
+            val bound = runCatching {
+                p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture, analysis)
+            }.getOrElse {
+                // Telefono che non regge tre flussi insieme: niente peaking, il resto funziona.
+                p.unbindAll()
+                p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
+            }
+            cam = bound
+            // Il punto più vicino che l'obiettivo mette a fuoco (diottrie); 0 = fuoco fisso o non regolabile.
+            focus.minDiopters = runCatching {
+                androidx.camera.camera2.interop.Camera2CameraInfo.from(bound.cameraInfo)
+                    .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+            }.getOrDefault(0f)
+            onReady(imageCapture, bound)
         }, ContextCompat.getMainExecutor(context))
-        onDispose { provider?.unbindAll() }
+        onDispose { analysis.clearAnalyzer(); provider?.unbindAll() }
     }
 
-    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+    // Fuoco manuale dalla ghiera: AF spento e distanza fissa; su AF si torna al fuoco automatico continuo.
+    LaunchedEffect(focus.manual, cam) {
+        val c = cam ?: return@LaunchedEffect
+        val c2 = androidx.camera.camera2.interop.Camera2CameraControl.from(c.cameraControl)
+        val d = focus.manual
+        runCatching {
+            if (d == null) c2.clearCaptureRequestOptions()
+            else {
+                c.cameraControl.cancelFocusAndMetering()
+                c2.setCaptureRequestOptions(androidx.camera.camera2.interop.CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE, android.hardware.camera2.CameraMetadata.CONTROL_AF_MODE_OFF)
+                    .setCaptureRequestOption(android.hardware.camera2.CaptureRequest.LENS_FOCUS_DISTANCE, d)
+                    .build())
+            }
+        }
+    }
+
+    // Girando la ghiera il mirino ingrandisce il centro, per vedere se è nitido.
+    val zoom by androidx.compose.animation.core.animateFloatAsState(if (focus.turning) 2.5f else 1f, label = "focusZoom")
+    Box(
+        Modifier.fillMaxSize().pointerInput(cam) {
+            detectTapGestures { p ->
+                val c = cam ?: return@detectTapGestures
+                if (focus.turning) return@detectTapGestures
+                // Tocco sul mirino: si torna in AF e la fotocamera mette a fuoco (ed espone) lì.
+                focus.manual = null
+                val point = previewView.meteringPointFactory.createPoint(p.x, p.y)
+                runCatching {
+                    androidx.camera.camera2.interop.Camera2CameraControl.from(c.cameraControl).clearCaptureRequestOptions()
+                    c.cameraControl.startFocusAndMetering(
+                        androidx.camera.core.FocusMeteringAction.Builder(point, androidx.camera.core.FocusMeteringAction.FLAG_AF or androidx.camera.core.FocusMeteringAction.FLAG_AE)
+                            .disableAutoCancel().build()
+                    )
+                }
+                focus.tapMark = p
+            }
+        }
+    ) {
+        Box(Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom }) {
+            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+            focus.peaking?.let {
+                androidx.compose.foundation.Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+        }
+        FocusMark(focus)
+    }
+}
+
+/** Il quadratino del punto di fuoco toccato: compare, si stringe e svanisce. */
+@Composable
+private fun FocusMark(focus: FocusControl) {
+    val mark = focus.tapMark ?: return
+    val a = remember(mark) { Animatable(0f) }
+    LaunchedEffect(mark) {
+        a.animateTo(1f, androidx.compose.animation.core.tween(1400))
+        if (focus.tapMark == mark) focus.tapMark = null
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        val t = a.value
+        val half = (44f - 10f * kotlin.math.min(t * 4f, 1f)) * density
+        val alpha = if (t < 0.7f) 1f else (1f - (t - 0.7f) / 0.3f)
+        val c = Color(0xFFFF6A3D).copy(alpha = alpha)
+        val l = half * 0.45f; val sw = 2f * density
+        val tl = Offset(mark.x - half, mark.y - half); val br = Offset(mark.x + half, mark.y + half)
+        drawLine(c, tl, tl + Offset(l, 0f), sw); drawLine(c, tl, tl + Offset(0f, l), sw)
+        drawLine(c, Offset(br.x, tl.y), Offset(br.x - l, tl.y), sw); drawLine(c, Offset(br.x, tl.y), Offset(br.x, tl.y + l), sw)
+        drawLine(c, Offset(tl.x, br.y), Offset(tl.x + l, br.y), sw); drawLine(c, Offset(tl.x, br.y), Offset(tl.x, br.y - l), sw)
+        drawLine(c, br, br - Offset(l, 0f), sw); drawLine(c, br, br - Offset(0f, l), sw)
+    }
 }

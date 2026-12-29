@@ -311,3 +311,86 @@ fun ExposureMeter(reading: MeterReading?, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/* ---------------- Ghiera della messa a fuoco ---------------- */
+
+/** Distanze incise sulla ghiera, in metri (∞ a parte). */
+private val FOCUS_MARKS = listOf(10f, 5f, 3f, 2f, 1.5f, 1f, 0.7f, 0.5f, 0.3f, 0.2f, 0.15f, 0.1f)
+
+/**
+ * Ghiera di messa a fuoco, come le altre: a sinistra "AF" (fa tutto la fotocamera), poi ∞ e via
+ * via più vicino. [diopters] è il fuoco manuale (1/metri), null = AF; [minDiopters] è il punto più
+ * vicino che l'obiettivo del telefono riesce a mettere a fuoco.
+ * [onTurning] dice quando la si sta girando: il mirino ingrandisce e colora i bordi a fuoco.
+ */
+@Composable
+fun FocusRing(
+    diopters: Float?,
+    minDiopters: Float,
+    onChange: (Float?) -> Unit,
+    onTurning: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    val tf = monoTypeface
+    val d = LocalDensity.current
+    val afArc = 0f
+    val infArc = with(d) { 56.dp.toPx() }
+    val k = with(d) { 92.dp.toPx() }
+    fun arcOf(v: Float?) = if (v == null) afArc else infArc + kotlin.math.sqrt(v.coerceAtLeast(0f)) * k
+    val maxArc = arcOf(minDiopters)
+    val pos = remember { mutableFloatStateOf(arcOf(diopters)) }
+    val scope = rememberCoroutineScope()
+    val snap = remember { Animatable(0f) }
+    // Se il fuoco cambia da fuori (tocco sul mirino → AF), la ghiera torna su AF.
+    LaunchedEffect(diopters) { if (diopters == null && pos.floatValue > infArc / 2) pos.floatValue = afArc }
+    fun valueAt(arc: Float): Float? = when {
+        arc < infArc / 2 -> null
+        arc <= infArc -> 0f
+        else -> ((arc - infArc) / k).let { it * it }.coerceAtMost(minDiopters)
+    }
+
+    Canvas(
+        modifier
+            .height(30.dp)
+            .pointerInput(minDiopters) {
+                detectHorizontalDragGestures(
+                    onDragStart = { onTurning(true) },
+                    onDragEnd = {
+                        onTurning(false)
+                        // Sotto metà strada verso ∞ scatta su AF, come un fermo meccanico.
+                        val v = valueAt(pos.floatValue)
+                        val target = if (v == null) afArc else if (pos.floatValue < infArc) infArc else null
+                        if (target != null) scope.launch {
+                            snap.snapTo(pos.floatValue)
+                            snap.animateTo(target, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium)) { pos.floatValue = value }
+                            onChange(valueAt(target + 0.5f))
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        }
+                    },
+                    onDragCancel = { onTurning(false) },
+                ) { change, dx ->
+                    change.consume()
+                    val before = pos.floatValue
+                    val after = (before - dx).coerceIn(afArc, maxArc)
+                    pos.floatValue = after
+                    onChange(valueAt(after))
+                    val crossed = (listOf(infArc) + FOCUS_MARKS.map { arcOf(1f / it) }).any { m -> (before < m && after >= m) || (before > m && after <= m) }
+                    if (crossed) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) else if (abs(after - before) > 6f) view.tick()
+                }
+            }
+    ) {
+        val marks = mutableListOf(Mark(afArc, "AF"), Mark(infArc, "∞"))
+        FOCUS_MARKS.filter { 1f / it <= minDiopters + 0.001f }.forEach { m ->
+            marks += Mark(arcOf(1f / m), if (m >= 1f && m % 1f == 0f) m.toInt().toString() else m.toString().removePrefix("0"))
+        }
+        cylinderDial(pos.floatValue, marks, tf)
+    }
+}
+
+/** Etichetta della distanza scelta, per il mirino. */
+fun focusLabel(diopters: Float?): String = when {
+    diopters == null -> "AF"
+    diopters < 0.05f -> "∞"
+    else -> (1f / diopters).let { m -> if (m >= 10f) "%.0f M".format(m) else if (m >= 1f) "%.1f M".format(m) else "%.0f CM".format(m * 100) }
+}
