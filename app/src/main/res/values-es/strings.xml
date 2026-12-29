@@ -479,4 +479,5 @@
     <string name="fb_sent">¡Gracias! Tu informe nos ha llegado</string>
     <string name="fb_too_many">Has enviado muchos informes: inténtalo más tarde</string>
     <string name="fb_failed">El informe no se envió: revisa la conexión e inténtalo de nuevo</string>
+    <string name="focus_tap">Toca el visor para enfocar</string>
 </resources>

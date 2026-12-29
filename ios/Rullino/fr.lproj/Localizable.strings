@@ -478,3 +478,4 @@
 "fb_sent" = "Merci ! Ton signalement nous est parvenu";
 "fb_too_many" = "Tu as envoyé beaucoup de signalements : réessaie plus tard";
 "fb_failed" = "Le signalement n'est pas parti : vérifie ta connexion et réessaie";
+"focus_tap" = "Touche le viseur pour faire la mise au point";

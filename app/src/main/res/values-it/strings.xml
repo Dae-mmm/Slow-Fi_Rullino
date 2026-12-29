@@ -479,4 +479,5 @@
     <string name="fb_sent">Grazie! La segnalazione ci è arrivata</string>
     <string name="fb_too_many">Hai mandato tante segnalazioni: riprova tra un po\'</string>
     <string name="fb_failed">La segnalazione non è partita: controlla la connessione e riprova</string>
+    <string name="focus_tap">Tocca il mirino per mettere a fuoco</string>
 </resources>

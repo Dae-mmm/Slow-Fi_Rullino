@@ -478,3 +478,4 @@
 "fb_sent" = "Grazie! La segnalazione ci è arrivata";
 "fb_too_many" = "Hai mandato tante segnalazioni: riprova tra un po'";
 "fb_failed" = "La segnalazione non è partita: controlla la connessione e riprova";
+"focus_tap" = "Tocca il mirino per mettere a fuoco";

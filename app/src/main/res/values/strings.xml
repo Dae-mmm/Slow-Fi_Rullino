@@ -480,4 +480,5 @@
     <string name="fb_sent">Thanks! Your report reached us</string>
     <string name="fb_too_many">You\'ve sent a lot of reports: try again in a while</string>
     <string name="fb_failed">The report didn\'t go through: check your connection and try again</string>
+    <string name="focus_tap">Tap the viewfinder to focus</string>
 </resources>

@@ -123,7 +123,8 @@ fun CameraScreen(vm: AppViewModel, onGoShop: () -> Unit, onOpenRolls: () -> Unit
     LaunchedEffect(ringHeld) {
         if (ringHeld) focus.turning = true else { kotlinx.coroutines.delay(700); focus.turning = false }
     }
-    val shutterIndex by vm.settings.shutterIndex.collectAsState()
+    // Il tempo di scatto è sempre automatico: al posto della sua ghiera c'è la messa a fuoco.
+    val shutterIndex = 0
     val shutterCd = stringResource(R.string.shutter_speed)
     var showFocal by remember { mutableStateOf(false) }
     // 24 mm equivalenti = zoom 1× sul principale; il massimo dipende dal telefono (al più 135 mm).
@@ -249,13 +250,19 @@ fun CameraScreen(vm: AppViewModel, onGoShop: () -> Unit, onOpenRolls: () -> Unit
                 )
             }
             Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                EngravedNote("SHUTTER SPEED", modifier = Modifier.padding(top = 7.dp))
-                ShutterDial(
-                    index = shutterIndex,
-                    onIndex = { vm.settings.setShutterIndex(it) },
-                    recommended = meter?.recommendedIndex,
-                    modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(0.95f).padding(top = 3.dp).semantics { contentDescription = shutterCd },
-                )
+                // Messa a fuoco: la ghiera se l'obiettivo del telefono si regola a mano, altrimenti si tocca il mirino.
+                EngravedNote("FOCUS · M", modifier = Modifier.padding(top = 7.dp))
+                if (camera != null && focus.minDiopters > 0f) {
+                    FocusRing(
+                        diopters = focus.manual,
+                        minDiopters = focus.minDiopters,
+                        onChange = { focus.manual = it },
+                        onTurning = { ringHeld = it },
+                        modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(0.95f).padding(top = 6.dp),
+                    )
+                } else {
+                    Text(stringResource(R.string.focus_tap), color = Palette.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+                }
             }
             Row(Modifier.width(150.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.eng_frame), color = Palette.Ink, fontSize = 10.sp, letterSpacing = 1.sp, modifier = Modifier.padding(end = 8.dp))
@@ -386,17 +393,7 @@ fun CameraScreen(vm: AppViewModel, onGoShop: () -> Unit, onOpenRolls: () -> Unit
                     modifier = Modifier.widthIn(max = 350.dp).fillMaxWidth(0.9f),
                 )
                 EngravedNote("FOCAL LENGTH · MM", modifier = Modifier.padding(top = 3.dp))
-                // Messa a fuoco: solo se l'obiettivo del telefono si può regolare a mano.
-                if (camera != null && focus.minDiopters > 0f) {
-                    FocusRing(
-                        diopters = focus.manual,
-                        minDiopters = focus.minDiopters,
-                        onChange = { focus.manual = it },
-                        onTurning = { ringHeld = it },
-                        modifier = Modifier.padding(top = 2.dp).widthIn(max = 350.dp).fillMaxWidth(0.9f),
-                    )
-                    EngravedNote("FOCUS · M", modifier = Modifier.padding(top = 3.dp))
-                }
+
             }
             // Leva di carica e pulsante di scatto visti dall'alto, sotto il pollice destro.
             Column(

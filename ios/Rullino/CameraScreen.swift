@@ -23,7 +23,7 @@ struct CameraScreen: View {
     /// Esposimetro: la luce letta dal telefono confrontata con la pellicola e il tempo scelto.
     private var meter: MeterReading? {
         guard let r, r.state == .loaded, let ev = camera.ev100 else { return nil }
-        return meterReading(ev100: ev, filmIso: r.iso, shutterIndex: store.data.shutterIndex)
+        return meterReading(ev100: ev, filmIso: r.iso, shutterIndex: 0)
     }
 
     var body: some View {
@@ -97,8 +97,15 @@ struct CameraScreen: View {
             }
             .frame(width: 150, alignment: .leading)
             VStack(spacing: 3) {
-                EngravedNote(text: "SHUTTER SPEED").padding(.top, 4)
-                ShutterDial(index: $store.data.shutterIndex, recommended: meter?.recommendedIndex).frame(maxWidth: 440)
+                // Messa a fuoco al posto del tempo di scatto (sempre automatico): la ghiera se l'obiettivo
+                // si regola a mano, altrimenti si tocca il mirino.
+                EngravedNote(text: "FOCUS").padding(.top, 4)
+                if camera.supportsManualFocus {
+                    FocusRing(lens: $camera.manualFocus, turning: $ringHeld, enabled: camera.authorized == true)
+                        .frame(maxWidth: 440).padding(.top, 3)
+                } else {
+                    Text(L("focus_tap")).font(Fonts.barlow(12)).foregroundStyle(Palette.muted).padding(.top, 6)
+                }
             }
             .frame(maxWidth: .infinity)
             HStack(spacing: 8) {
@@ -202,12 +209,6 @@ struct CameraScreen: View {
                 ZoomRing(focal: $focal, maxFocal: camera.maxFocal, enabled: camera.authorized == true)
                     .frame(maxWidth: 350)
                 EngravedNote(text: "FOCAL LENGTH · MM")
-                // Messa a fuoco: solo se l'obiettivo del telefono si può regolare a mano.
-                if camera.supportsManualFocus {
-                    FocusRing(lens: $camera.manualFocus, turning: $ringHeld, enabled: camera.authorized == true)
-                        .frame(maxWidth: 350)
-                    EngravedNote(text: "FOCUS")
-                }
             }
         }
     }
@@ -256,7 +257,7 @@ struct CameraScreen: View {
                     if camera.focusTurning {
                         ViewfinderBadge(text: "FOCUS · " + (camera.manualFocus.map { $0 >= 0.999 ? "∞" : "\(Int((1 - $0) * 100))%" } ?? "AF"))
                     } else {
-                        ViewfinderBadge(text: shutterLabel(shutterSpeeds[min(max(store.data.shutterIndex, 0), shutterSpeeds.count - 1)]) + " · \(Int(focal.rounded())) MM")
+                        ViewfinderBadge(text: shutterLabel(shutterSpeeds[min(max(0, 0), shutterSpeeds.count - 1)]) + " · \(Int(focal.rounded())) MM")
                     }
                 }
                 if !r.isAtEnd && !r.wound { badge(L("wind_first")) }
@@ -290,7 +291,7 @@ struct CameraScreen: View {
         busy = true
         blackout = true
         let (url, rel) = store.rawFile(for: current)
-        let shutter = shutterSpeeds[min(max(store.data.shutterIndex, 0), shutterSpeeds.count - 1)]
+        let shutter = shutterSpeeds[min(max(0, 0), shutterSpeeds.count - 1)]
         // Quello che legge l'esposimetro adesso: lo sviluppo partirà da qui.
         let meterEv = camera.ev100
         // Breve buio dello specchio: il tempo agisce sull'esposizione della pellicola, il mirino resta in automatico.

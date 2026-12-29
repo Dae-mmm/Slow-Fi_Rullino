@@ -479,4 +479,5 @@
     <string name="fb_sent">Merci ! Ton signalement nous est parvenu</string>
     <string name="fb_too_many">Tu as envoyé beaucoup de signalements : réessaie plus tard</string>
     <string name="fb_failed">Le signalement n\'est pas parti : vérifie ta connexion et réessaie</string>
+    <string name="focus_tap">Touche le viseur pour faire la mise au point</string>
 </resources>

@@ -479,4 +479,5 @@ T = [
 ("fb_sent","Thanks! Your report reached us","Grazie! La segnalazione ci è arrivata","Merci ! Ton signalement nous est parvenu","¡Gracias! Tu informe nos ha llegado","Danke! Deine Meldung ist angekommen"),
 ("fb_too_many","You've sent a lot of reports: try again in a while","Hai mandato tante segnalazioni: riprova tra un po'","Tu as envoyé beaucoup de signalements : réessaie plus tard","Has enviado muchos informes: inténtalo más tarde","Du hast viele Meldungen geschickt: versuch es später noch mal"),
 ("fb_failed","The report didn't go through: check your connection and try again","La segnalazione non è partita: controlla la connessione e riprova","Le signalement n'est pas parti : vérifie ta connexion et réessaie","El informe no se envió: revisa la conexión e inténtalo de nuevo","Die Meldung wurde nicht gesendet: Prüfe die Verbindung und versuch es noch mal"),
+("focus_tap","Tap the viewfinder to focus","Tocca il mirino per mettere a fuoco","Touche le viseur pour faire la mise au point","Toca el visor para enfocar","Tippe auf den Sucher zum Scharfstellen"),
 ]

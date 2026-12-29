@@ -478,3 +478,4 @@
 "fb_sent" = "¡Gracias! Tu informe nos ha llegado";
 "fb_too_many" = "Has enviado muchos informes: inténtalo más tarde";
 "fb_failed" = "El informe no se envió: revisa la conexión e inténtalo de nuevo";
+"focus_tap" = "Toca el visor para enfocar";

@@ -478,3 +478,4 @@
 "fb_sent" = "Thanks! Your report reached us";
 "fb_too_many" = "You've sent a lot of reports: try again in a while";
 "fb_failed" = "The report didn't go through: check your connection and try again";
+"focus_tap" = "Tap the viewfinder to focus";
